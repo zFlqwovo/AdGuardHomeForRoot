@@ -18,9 +18,9 @@ If you use **KernelSU**, **APatch**, or a manager that supports module web UIs, 
 
 In the module web UI you can:
 
-- **Edit settings graphically**: change parameters in `settings.conf` (iptables switch, IPv6 blocking, run-as user/group, etc.) without editing files by hand.
-- **Status overview**: live core status, PID and version, plus a shortcut to the AdGuardHome panel.
-- **Service control**: start, stop and restart the core with one tap.
+- **Edit settings graphically**: change parameters in `settings.conf` (iptables switch, run-as user/group, UID bypass, etc.) without editing files by hand.
+- **Status overview**: live core status and PID, plus a shortcut to the AdGuardHome panel.
+- **Service control**: start or stop the core with one tap, with the command output shown below.
 - **Logs**: built-in highlighted viewers for the core log and the module run history.
 - **Maintenance**: export a debug bundle with one tap and open the generated `debug.log` with the system file viewer.
 - **Password calculator**: turn a plaintext password into the bcrypt hash required by `AdGuardHome.yaml`; copy it or write it back to the config file (a `.bak` backup is created first, and the core must be restarted for it to take effect). This fork includes the tab.
@@ -34,15 +34,17 @@ The module configuration file is `/data/adb/agh/settings.conf`. You can edit it 
 | Parameter | Default | Description |
 | --- | --- | --- |
 | `enable_iptables` | `true` | Enable the built-in iptables rules (redirect DNS queries sent to port `53` on this device to AdGuardHome). When `false`, only AdGuardHome runs and you must point the system or proxy DNS to `127.0.0.1:5591` yourself |
-| `block_ipv6_dns` | `true` | Block IPv6 DNS requests (`REJECT`). Only effective when `enable_iptables=true`; when `false`, IPv6 DNS is hijacked to AdGuardHome instead (requires IPv6 NAT support, otherwise it is skipped automatically) |
 | `redir_port` | `5591` | DNS redirect port; must match `dns.port` in `AdGuardHome.yaml` |
 | `startup_timeout` | `120` | Maximum seconds to wait for the DNS listener before applying iptables; on timeout iptables is skipped so the device keeps working, see [Troubleshooting](troubleshooting.md#status-shows-iptables-skipped-listener-timeout) |
-| `adg_user` / `adg_group` | `root` / `net_raw` | User and group that AdGuardHome runs as; the iptables rules skip this user so AdGuardHome's own queries are not redirected |
+| `adg_user` / `adg_group` | `root` / `65000` | User and group that AdGuardHome runs as; the default dedicated numeric GID `65000` marks AdGuardHome's own sockets for iptables owner matching instead of borrowing the system `net_raw` group. Custom GIDs must avoid Android system/app ranges |
 | `ignore_dest_list` | empty | **Destination** addresses to bypass (space separated), for example upstream DNS servers |
 | `ignore_src_list` | empty | **Source** addresses to bypass (space separated), for example a proxy app's TUN interface address, see [FAQ](faq.md) |
+| `ignore_uid_list` | empty | UIDs or usernames to bypass DNS hijacking (space separated), either numeric UIDs or names such as `dns_tether`. Applies to IPv4 redirect, IPv6 redirect and IPv6 blocking rules; a wrong entry makes that process bypass filtering |
 | `timezone` | `Asia/Shanghai` | Timezone passed to AdGuardHome |
 
-> The `AGH_DIR`, `BIN_DIR`, `SCRIPT_DIR`, `PID_FILE` and `MOD_PATH` entries at the end of the file define internal paths; do not modify them.
+IPv6 DNS is handled automatically: when `ip6tables` NAT `REDIRECT` is available and AdGuardHome is listening on `[::1]:<redir_port>`, IPv6 DNS is forwarded to AdGuardHome like IPv4; otherwise IPv6 DNS is blocked so resolvers fall back to IPv4. When IPv6 forwarding works, the tethering `dnsmasq` (UID `1052`) is also filtered by AdGuardHome; in block mode UID `1052` is automatically allowed direct IPv6 DNS so hotspot clients keep resolving. On startup, if `dns.bind_hosts` in `AdGuardHome.yaml` lacks `::1`, it is added automatically.
+
+> The `AGH_DIR`, `BIN_DIR`, `SCRIPT_DIR` and `MOD_PATH` entries at the end of the file define internal paths; do not modify them.
 
 ## 4. Module Directories and Configuration Files
 

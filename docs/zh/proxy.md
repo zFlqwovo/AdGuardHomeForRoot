@@ -32,3 +32,13 @@ dns:
 
 - DNS 查询已经指向 AdGuardHome，但广告屏蔽仍不生效：见[常见问题](faq.md)
 - 使用 FlClash 后无法访问部分网站：见[常见问题](faq.md)
+
+## 热点 / USB / 蓝牙网络共享
+
+热点客户端默认会把手机当作 DNS（由系统 `dnsmasq` 以 `dns_tether`、UID `1052` 代理转发），而本模块的 iptables / ip6tables 规则同样会接管 dnsmasq 的上游查询，因此热点流量默认也会经过 AdGuardHome 过滤。
+
+IPv6 处理是自动的：
+
+- 检测到系统支持 IPv6 NAT 且 AdGuardHome 监听 `[::1]:<redir_port>` 时，IPv6 DNS 与 IPv4 一样重定向到 AdGuardHome，热点 IPv6 查询也会经过过滤；
+- 否则自动阻断 IPv6 DNS，并自动放行热点 dnsmasq（UID `1052`）的 IPv6 DNS，避免出现“连上热点但没有网络”；
+- 如果仍然出现热点解析异常，可在模块管理页 -> 基本设置中将 `1052` 填入 **跳过劫持的 UID**（IPv4 / IPv6 全部放行）；代价是热点客户端查询不再经过过滤。

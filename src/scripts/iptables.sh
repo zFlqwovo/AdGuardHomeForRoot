@@ -4,39 +4,106 @@
 iptables_w="iptables -w 64"
 ip6tables_w="ip6tables -w 64"
 
+# 热点共享 dnsmasq 的固定 UID（AID_DNS_TETHER）
+TETHER_UID=1052
+
+# 升级时旧 settings.conf 不会自动补键
+ignore_uid_list="${ignore_uid_list:-}"
+
+# 输出需要绕过的 UID 列表；$1 为 true 时表示 IPv6 阻断链，
+# 此时自动放行热点 dnsmasq，保证热点 IPv6 解析可用
+bypass_uid_list() {
+  if [ -n "${ignore_uid_list:-}" ]; then
+    printf '%s\n' "$ignore_uid_list"
+  fi
+  if [ "${1:-false}" = true ]; then
+    printf '%s\n' "$TETHER_UID"
+  fi
+}
+
+# 按 UID 放行 DNS（幂等）：必须插在 REDIRECT / REJECT 之前才会命中
+add_uid_bypass() {
+  local iptables_cmd=$1
+  local table=$2
+  local chain_name=$3
+  local position=$4
+  local include_tether=${5:-false}
+  local uid
+
+  # 配置来自 root 可编辑的文件，这里禁用通配符展开，避免把 * 当成文件名
+  set -f
+  for uid in $(bypass_uid_list "$include_tether"); do
+    case "$uid" in
+      "" | *[!A-Za-z0-9_-]* | [!A-Za-z0-9_]*)
+        log "Warning: invalid uid '$uid' in ignore_uid_list" "警告：ignore_uid_list 中的 '$uid' 不是合法的 UID 或用户名"
+        continue
+        ;;
+    esac
+
+    if $iptables_cmd -t "$table" -C "$chain_name" -m owner --uid-owner "$uid" -j RETURN >/dev/null 2>&1; then
+      continue
+    fi
+
+    if ! $iptables_cmd -t "$table" -I "$chain_name" "$position" -m owner --uid-owner "$uid" -j RETURN >/dev/null 2>&1; then
+      log "Warning: failed to add DNS bypass for uid $uid in $chain_name" "警告：无法在 $chain_name 中为 UID $uid 添加 DNS 放行规则"
+    fi
+  done
+  set +f
+}
+
+# 按专用 GID 放行 AdGuardHome 自身，避免它自己的上游查询被重定向或阻断
+add_adg_bypass() {
+  local iptables_cmd=$1
+  local table=$2
+  local chain_name=$3
+  local position=$4
+
+  if $iptables_cmd -t "$table" -C "$chain_name" -m owner --gid-owner "$adg_group" -j RETURN >/dev/null 2>&1; then
+    return 0
+  fi
+
+  $iptables_cmd -t "$table" -I "$chain_name" "$position" -m owner --gid-owner "$adg_group" -j RETURN >/dev/null 2>&1
+}
+
 check_ipv6_nat_support() {
   if ! $ip6tables_w -t nat -L >/dev/null 2>&1; then
     # IPv6 NAT is not supported, we cannot use REDIRECT target
     return 1
   fi
 
-  local redirect_ok=false
-  if $ip6tables_w -t nat -A PREROUTING -p tcp --dport 65534 -j REDIRECT --to-port 65534 >/dev/null 2>&1; then
-    redirect_ok=true
-    $ip6tables_w -t nat -D PREROUTING -p tcp --dport 65534 -j REDIRECT --to-port 65534 >/dev/null 2>&1
-  fi
+  local proto
+  for proto in udp tcp; do
+    if ! $ip6tables_w -t nat -A PREROUTING -p "$proto" --dport 65534 -j REDIRECT --to-port 65534 >/dev/null 2>&1; then
+      return 1
+    fi
+    $ip6tables_w -t nat -D PREROUTING -p "$proto" --dport 65534 -j REDIRECT --to-port 65534 >/dev/null 2>&1
+  done
+  return 0
+}
 
-  if $redirect_ok; then
-    # IPv6 NAT is supported, we can use REDIRECT target
-    return 0
-  else
-    # IPv6 NAT is not supported, we cannot use REDIRECT target
-    return 1
-  fi
+# Whether AdGuardHome is listening on the IPv6 loopback redirect port.
+is_ipv6_dns_listening() {
+  local port_hex
+  port_hex=$(printf '%04X' "$redir_port")
+  [ -r /proc/net/udp6 ] &&
+    awk -v pat=":$port_hex\$" 'NR > 1 && $2 ~ pat { found = 1 } END { exit !found }' /proc/net/udp6
 }
 
 enable_iptables_chain() {
   local iptables_cmd=$1
   local chain_name=$2
+  local include_tether=${3:-false}
 
   if $iptables_cmd -t nat -L $chain_name >/dev/null 2>&1; then
+    log "$chain_name chain already exists, rebuilding rules" "$chain_name 链已经存在，重新生成规则"
     $iptables_cmd -t nat -F $chain_name || return 1
   else
+    log "Creating $chain_name chain and adding rules" "创建 $chain_name 链并添加规则"
     $iptables_cmd -t nat -N $chain_name || return 1
   fi
 
-  log "Applying $chain_name rules" "正在应用 $chain_name 规则"
-  $iptables_cmd -t nat -A $chain_name -m owner --uid-owner $adg_user --gid-owner $adg_group -j RETURN || return 1
+  add_adg_bypass "$iptables_cmd" nat "$chain_name" 1 || return 1
+  add_uid_bypass "$iptables_cmd" nat "$chain_name" 1 "$include_tether"
 
   for subnet in $ignore_dest_list; do
     if ! $iptables_cmd -t nat -A $chain_name -d $subnet -j RETURN >/dev/null 2>&1; then
@@ -73,12 +140,15 @@ disable_iptables_chain() {
 
 add_block_ipv6_dns() {
   if $ip6tables_w -t filter -L ADGUARD_BLOCK_DNS >/dev/null 2>&1; then
+    log "ADGUARD_BLOCK_DNS chain already exists, rebuilding rules" "ADGUARD_BLOCK_DNS 链已经存在，重新生成规则"
     $ip6tables_w -t filter -F ADGUARD_BLOCK_DNS || return 1
   else
+    log "Creating ADGUARD_BLOCK_DNS chain and adding rules" "创建 ADGUARD_BLOCK_DNS 链并添加规则"
     $ip6tables_w -t filter -N ADGUARD_BLOCK_DNS || return 1
   fi
 
-  log "Applying ADGUARD_BLOCK_DNS rules" "正在应用 ADGUARD_BLOCK_DNS 规则"
+  add_adg_bypass "$ip6tables_w" filter ADGUARD_BLOCK_DNS 1 || return 1
+  add_uid_bypass "$ip6tables_w" filter ADGUARD_BLOCK_DNS 1 true
 
   # Reject rather than drop. A silently dropped query leaves the client waiting
   # out its full timeout before retrying over IPv4, which surfaces as random
@@ -108,15 +178,6 @@ del_block_ipv6_dns() {
   return 0
 }
 
-enable_ipv6_iptables() {
-  if ! check_ipv6_nat_support; then
-    log "IPv6 NAT is not supported, skipping IPv6 DNS hijack" "IPv6 NAT 不支持，跳过 IPv6 DNS 劫持"
-    return 0
-  fi
-
-  enable_iptables_chain "$ip6tables_w" "ADGUARD_REDIRECT_DNS6"
-}
-
 disable_ipv6_iptables() {
   disable_iptables_chain "$ip6tables_w" "ADGUARD_REDIRECT_DNS6"
 }
@@ -129,20 +190,20 @@ disable_all() {
 
 case "$1" in
 enable)
-  log "Enabling iptables and ipv6 DNS blocking if configured" "启用 iptables 和 ipv6 DNS 阻断（如果已配置）"
+  log "Enabling DNS redirect rules" "启用 DNS 重定向规则"
   disable_all
   enable_iptables_chain "$iptables_w" "ADGUARD_REDIRECT_DNS" || exit 1
 
-  if [ "$block_ipv6_dns" = true ]; then
-    log "IPv6 DNS mode: block (REJECT IPv6 DNS traffic)" "IPv6 DNS 模式: block (拒绝 IPv6 DNS 流量)"
-    add_block_ipv6_dns || exit 1
+  if check_ipv6_nat_support && is_ipv6_dns_listening; then
+    log "IPv6 NAT supported: redirecting IPv6 DNS to AdGuardHome" "IPv6 NAT 可用：将 IPv6 DNS 重定向到 AdGuardHome"
+    enable_iptables_chain "$ip6tables_w" "ADGUARD_REDIRECT_DNS6" || exit 1
   else
-    log "IPv6 DNS mode: hijack (NAT REDIRECT to AdGuard Home)" "IPv6 DNS 模式: hijack (劫持 IPv6 到 AdGuard Home)"
-    enable_ipv6_iptables || exit 1
+    log "IPv6 NAT or IPv6 DNS listener unavailable: blocking IPv6 DNS" "IPv6 NAT 或 IPv6 DNS 监听不可用：阻断 IPv6 DNS"
+    add_block_ipv6_dns || exit 1
   fi
   ;;
 disable)
-  log "Disabling iptables and ipv6 DNS blocking" "禁用 iptables 和 ipv6 DNS 阻断"
+  log "Disabling DNS redirect rules" "禁用 DNS 重定向规则"
   disable_all
   ;;
 *)

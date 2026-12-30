@@ -19,5 +19,4 @@ The module requires a rooted Android device and works with Magisk, KernelSU and 
 
 ## 相关链接 / Links
 
-- [更新日志 / Changelog](../changelog.md)
 - [返回 README / Back to README](../README.md)

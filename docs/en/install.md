@@ -26,6 +26,8 @@ Keys added by a newer version are backfilled on the next start by `scripts/base.
 The installer removes the iptables redirect rules before stopping AdGuardHome, so even a broken zip or an
 interrupted install cannot take DNS down. A reboot is required to re-enable filtering after the upgrade.
 
+If a kept `AdGuardHome.yaml` lacks `::1` in `dns.bind_hosts`, the module adds it automatically on startup.
+
 > This fork has no "volume key: keep or discard config" prompt and does not create `.bak` files.
 > To reset the configuration, delete the two files above before upgrading.
 > See [Differences from upstream](fork.md) for the full list.
@@ -40,7 +42,7 @@ Removing the module in your root manager first stops AdGuardHome and removes the
 | Port | Purpose | Notes |
 | --- | --- | --- |
 | `53` | System DNS | Redirected to AdGuardHome by the iptables rules, only when `enable_iptables=true` |
-| `5591` | AdGuardHome DNS listener | Defined by `dns.port` in `AdGuardHome.yaml`; must match `redir_port` in `settings.conf` |
+| `5591` | AdGuardHome DNS listener | Defined by `dns.port` in `AdGuardHome.yaml`; must match `redir_port` in `settings.conf`; listens on `127.0.0.1` and `[::1]` |
 | `3000` | AdGuardHome panel | Defined by `http.address` in `AdGuardHome.yaml` |
 
-`5591` and `3000` listen on `127.0.0.1` only by default, so they are not exposed to the local network.
+`5591` listens on the local loopback `127.0.0.1` and `[::1]`, while `3000` listens on `127.0.0.1` only by default, so neither is exposed to the local network.

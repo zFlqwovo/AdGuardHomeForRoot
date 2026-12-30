@@ -11,7 +11,7 @@
 - Make sure you rebooted, and check whether the AdGuardHome process is running:
 
   ```shell
-  ps | grep AdGuardHome
+  ps -A | grep AdGuardHome
   ```
 
 - If the process is not running, check the [module run log](troubleshooting.md#log-files).
@@ -21,6 +21,18 @@
 **A:**
 
 Private DNS (DoT / DoH) uses ports 853 / 443 and never touches port 53, so the module's iptables redirect cannot take over those queries and ad blocking stops working. Turn it off in **Settings -> Network & Internet -> Advanced -> Private DNS** so system DNS goes back to port 53.
+
+### **Q: Devices on my hotspot (such as a car head unit) have no internet. What can I do?**
+
+**A:**
+
+The module handles the IPv6 path for hotspot DNS automatically:
+
+- when IPv6 NAT is available and AdGuardHome is listening on `[::1]:<redir_port>`, IPv6 upstream queries from the hotspot `dnsmasq` (UID `1052` / `dns_tether`) are forwarded to AdGuardHome and filtered normally;
+- when IPv6 NAT is unavailable, IPv6 DNS is blocked while the `dnsmasq` IPv6 DNS is automatically allowed, so hotspot clients can still resolve;
+- if problems remain, put `1052` in **Bypass UIDs** in the [module web UI](configuration.md#2-module-web-ui) -> basic settings to let all hotspot IPv4/IPv6 DNS bypass filtering.
+
+See [Tethering](proxy.md#hotspot--usb--bluetooth-tethering) for details.
 
 ### **Q: I forgot the AdGuardHome panel password. What do I do?**
 

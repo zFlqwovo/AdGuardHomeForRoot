@@ -10,43 +10,19 @@ permissions:
   contents: write
 
 jobs:
-  package:
-    name: Build ${{ matrix.arch }} package
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [arm64, armv7]
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Pack module with pack.sh
-        shell: bash
-        run: |
-          set -euo pipefail
-          bash pack.sh "${{ matrix.arch }}"
-          cp "cache/AdGuardHomeForRoot_${{ matrix.arch }}.zip" .
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: AdGuardHomeForRoot_${{ matrix.arch }}
-          path: AdGuardHomeForRoot_${{ matrix.arch }}.zip
-          if-no-files-found: error
-
   release:
-    name: Create GitHub Release
+    name: Build and release
     runs-on: ubuntu-latest
-    needs: package
-    if: startsWith(github.ref, 'refs/tags/')
+    concurrency:
+      group: publish-release-${{ github.ref }}
+      cancel-in-progress: false
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Validate tag format
+        if: github.ref_type == 'tag'
         shell: bash
         run: |
           set -euo pipefail
@@ -55,18 +31,16 @@ jobs:
             exit 1
           fi
 
-      - name: Download build artifacts
-        uses: actions/download-artifact@v4
-        with:
-          pattern: AdGuardHomeForRoot_*
-          merge-multiple: true
+      - name: Pack both architectures
+        shell: bash
+        run: bash pack.sh all
 
       - name: Create release
-        uses: softprops/action-gh-release@v2
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ github.ref_name }}
-          name: ${{ github.ref_name }}
-          body_path: changelog.md
+          body_path: ${{ github.workspace }}/changelog.md
           files: |
-            AdGuardHomeForRoot_arm64.zip
-            AdGuardHomeForRoot_armv7.zip
+            build/AdGuardHomeForRoot_arm64.zip
+            build/AdGuardHomeForRoot_armv7.zip
+          fail_on_unmatched_files: true

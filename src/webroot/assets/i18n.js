@@ -1,79 +1,66 @@
+const LOCALES = window.AGH_LOCALES || { en: {} };
+
 class I18n {
     constructor() {
-        this.lang = "en";
-        this.translations = {};
+        this.lang = this.detectLang();
+        this.translations = LOCALES[this.lang] || LOCALES.en;
     }
 
-    async init() {
+    detectLang() {
         const savedLang = localStorage.getItem("agh_lang");
 
-        if (savedLang) {
-            this.lang = savedLang;
-        } else {
-            const browserLang = navigator.language.toLowerCase();
+        if (savedLang && LOCALES[savedLang]) return savedLang;
 
-            if (
-                browserLang.startsWith("zh") ||
-                browserLang.includes("cn")
-            ) {
-                this.lang = "zh";
-            } else {
-                this.lang = "en";
-            }
+        const browserLang = (navigator.language || "en").toLowerCase().replace(/_/g, "-");
+
+        if (browserLang.startsWith("zh") || browserLang.includes("cn")) {
+            return "zh";
         }
 
-        await this.loadLanguage(this.lang);
+        if (browserLang.startsWith("pt-pt")) {
+            return "pt-PT";
+        }
+
+        if (browserLang.startsWith("pt")) {
+            return "pt-BR";
+        }
+
+        return "en";
+    }
+
+    init() {
+        this.render();
 
         const selector = document.getElementById("lang-switch");
 
         if (selector) {
             selector.value = this.lang;
-
-            selector.addEventListener("change", async (e) => {
-                await this.setLanguage(e.target.value);
+            selector.addEventListener("change", (e) => {
+                this.setLanguage(e.target.value);
             });
         }
     }
 
-    async loadLanguage(lang) {
-        try {
-            const response = await fetch(
-                `./assets/locales/${lang}.json?v=${Date.now()}`
-            );
+    setLanguage(lang) {
+        if (!LOCALES[lang]) return;
 
-            if (!response.ok) {
-                throw new Error(
-                    `Failed to load language: ${lang}`
-                );
-            }
-
-            this.translations = await response.json();
-
-            this.translatePage();
-
-            document.documentElement.lang = lang;
-
-            document.dispatchEvent(
-                new CustomEvent("languageChanged", {
-                    detail: {
-                        lang: lang
-                    }
-                })
-            );
-        } catch (err) {
-            console.error(err);
-        }
+        this.lang = lang;
+        this.translations = LOCALES[lang];
+        localStorage.setItem("agh_lang", lang);
+        this.render();
     }
 
-    async setLanguage(lang) {
-        this.lang = lang;
+    render() {
+        this.translatePage();
+        document.documentElement.lang = this.lang;
 
-        localStorage.setItem(
-            "agh_lang",
-            lang
+        document.dispatchEvent(
+            new CustomEvent("languageChanged", {
+                detail: {
+                    lang: this.lang
+                }
+            })
         );
-
-        await this.loadLanguage(lang);
     }
 
     t(key) {
@@ -116,13 +103,7 @@ class I18n {
 }
 
 window.i18n = new I18n();
-
-document.addEventListener(
-    "DOMContentLoaded",
-    async () => {
-        await window.i18n.init();
-    }
-);
+window.i18n.init();
 
 window.t = function (key) {
     return window.i18n.t(key);

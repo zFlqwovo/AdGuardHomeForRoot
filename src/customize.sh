@@ -24,7 +24,26 @@ info "- 🚀 Installing AdGuardHome for $ARCH" "- 🚀 开始安装 AdGuardHome 
 AGH_DIR="/data/adb/agh"
 BIN_DIR="$AGH_DIR/bin"
 SCRIPT_DIR="$AGH_DIR/scripts"
-PID_FILE="$AGH_DIR/bin/agh.pid"
+
+# Reject an architecture-mismatched zip before touching the installed files.
+check_arch() {
+  local packed want
+  packed="$(unzip -p "$ZIPFILE" "arch" 2>/dev/null | tr -d '\r\n')"
+  [ -n "$packed" ] || return 0
+
+  case "$ARCH" in
+    arm64|aarch64) want=arm64 ;;
+    arm|armv7)     want=armv7 ;;
+    *)             return 0 ;;
+  esac
+
+  if [ "$packed" != "$want" ]; then
+    error "- ❌ Wrong architecture: this zip is $packed, device is $want. Install the $want package." \
+          "- ❌ 架构不匹配：压缩包是 $packed，设备是 $want。请安装 $want 包。"
+  fi
+}
+
+check_arch
 
 info "- 📦 Extracting module basic files..." "- 📦 解压模块基本文件..."
 unzip -o "$ZIPFILE" "action.sh" -d "$MODPATH" >/dev/null 2>&1 
@@ -32,6 +51,25 @@ unzip -o "$ZIPFILE" "module.prop" -d "$MODPATH" >/dev/null 2>&1
 unzip -o "$ZIPFILE" "service.sh" -d "$MODPATH" >/dev/null 2>&1
 unzip -o "$ZIPFILE" "uninstall.sh" -d "$MODPATH" >/dev/null 2>&1
 unzip -o "$ZIPFILE" "webroot/*" -d "$MODPATH" >/dev/null 2>&1
+
+migrate_adg_group() {
+  local cfg="$AGH_DIR/settings.conf" tmp="$AGH_DIR/settings.conf.tmp"
+  [ -f "$cfg" ] || return 0
+  sed -e 's/^adg_group=net_raw$/adg_group=65000/' \
+      -e 's/^adg_group="net_raw"$/adg_group=65000/' \
+      -e "s/^adg_group='net_raw'$/adg_group=65000/" "$cfg" >"$tmp" || {
+    rm -f "$tmp"
+    return 0
+  }
+  if cmp -s "$cfg" "$tmp"; then
+    rm -f "$tmp"
+    return 0
+  fi
+  mv -f "$tmp" "$cfg"
+  chmod 0644 "$cfg" 2>/dev/null || true
+  info "- 🔄 Migrated adg_group from net_raw to dedicated GID 65000" \
+       "- 🔄 已将 adg_group 从 net_raw 迁移为专用 GID 65000"
+}
 
 extract_keep_config() {
   info "- 🌈 Keeping old configuration files..." "- 🌈 保留原来的配置文件..."
@@ -44,6 +82,7 @@ extract_keep_config() {
     error "- ❌ Failed to extract binary files!" "- ❌ 解压二进制文件失败！"
   }
   info "- 🚫 Skipping configuration file extraction..." "- 🚫 跳过解压配置文件..."
+  migrate_adg_group
 }
 
 extract_all() {
@@ -61,20 +100,45 @@ extract_all() {
   }
 }
 
-if [ -d "$AGH_DIR" ]; then
-  info "- 🧹 Removing DNS redirect rules before upgrade..." "- 🧹 升级前先撤销 DNS 重定向规则..."
-  if [ -f "$SCRIPT_DIR/iptables.sh" ]; then
-    sh "$SCRIPT_DIR/iptables.sh" disable >/dev/null 2>&1 || true
-  fi
-
-  info "- ⏹️ Found old version, stopping all AdGuardHome processes..." "- ⏹️ 发现旧版模块，正在停止所有 AdGuardHome 进程..."
-  pkill -f "AdGuardHome" || pkill -9 -f "AdGuardHome"
-
-  for i in 1 2 3; do
-  pgrep -f "AdGuardHome" >/dev/null 2>&1 || break
-  sleep 1
+# Print the PIDs of running AdGuardHome processes. Must not fork per process:
+# `$(cat /proc/<pid>/comm)` over a device with a thousand processes takes
+# seconds, while the read builtin needs none.
+agh_pids() {
+  local p comm
+  for p in /proc/[0-9]*; do
+    comm=""
+    read -r comm <"$p/comm" 2>/dev/null
+    [ "$comm" = "AdGuardHome" ] || continue
+    echo "${p#/proc/}"
   done
-  
+}
+
+stop_processes() {
+  local p
+  for p in $(agh_pids); do
+    kill "$p" 2>/dev/null
+  done
+  # Give it a moment to shut down cleanly before replacing its binary.
+  waited=0
+  while [ -n "$(agh_pids)" ] && [ "$waited" -lt 5 ]; do
+    sleep 1
+    waited=$((waited + 1))
+  done
+  for p in $(agh_pids); do
+    kill -9 "$p" 2>/dev/null
+  done
+}
+
+# Clean up rules left by the old version so DNS does not point at a dead core.
+if [ -x "$SCRIPT_DIR/iptables.sh" ]; then
+  info "- ⏹️ Found old version, stopping AdGuardHome and clearing iptables..." "- ⏹️ 发现旧版本，正在停止 AdGuardHome 并清理 iptables..."
+  "$SCRIPT_DIR/iptables.sh" disable >/dev/null 2>&1
+fi
+if [ -n "$(agh_pids)" ]; then
+  stop_processes
+fi
+
+if [ -d "$AGH_DIR" ]; then
   info "- 🔄 Defaulting to keep old configuration." "- 🔄 默认保留原配置。"
   extract_keep_config
 else
@@ -86,7 +150,6 @@ fi
 info "- 🔐 Setting permissions..." "- 🔐 设置权限..."
 
 chmod +x "$BIN_DIR/AdGuardHome"
-chown root:net_raw "$BIN_DIR/AdGuardHome"
 
 chmod +x "$SCRIPT_DIR"/*.sh "$MODPATH"/*.sh
 

@@ -11,7 +11,7 @@
 - 确认已重启设备，并检查 AdGuardHome 进程是否在运行：
 
   ```shell
-  ps | grep AdGuardHome
+  ps -A | grep AdGuardHome
   ```
 
 - 若进程未运行，请查看[模块运行日志](troubleshooting.md#日志文件说明)。
@@ -21,6 +21,18 @@
 **A:**
 
 私人 DNS（DoT / DoH）走的是 853 / 443 端口，不经过 53 端口，模块的 iptables 重定向无法接管这类查询，广告拦截会因此失效。请在 **设置 -> 网络和互联网 -> 高级 -> 私人 DNS** 中将其关闭，让系统 DNS 回到 53 端口。
+
+### **Q: 开启热点后，连接热点的设备（如车机）上不了网怎么办？**
+
+**A:**
+
+模块会自动处理热点 DNS 的 IPv6 路径：
+
+- 系统支持 IPv6 NAT 且 AdGuardHome 监听 `[::1]:<redir_port>` 时，热点 `dnsmasq`（UID `1052` / `dns_tether`）的 IPv6 上游查询会转发到 AdGuardHome 并正常过滤；
+- 不支持 IPv6 NAT 时自动阻断 IPv6 DNS，同时自动放行 `dnsmasq` 的 IPv6 DNS，避免热点客户端无法解析；
+- 如果仍有异常，可在[模块管理页](configuration.md#2-模块管理页-web-ui) -> 基本设置的 **跳过劫持的 UID** 中填入 `1052`，让热点 IPv4 / IPv6 查询全部直连（不再过滤）。
+
+详细说明见[热点共享](proxy.md#热点--usb--蓝牙网络共享)。
 
 ### **Q: 忘记 AdGuardHome 后台密码怎么办？**
 

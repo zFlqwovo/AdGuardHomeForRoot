@@ -26,6 +26,8 @@
 升级时安装脚本会先撤销 iptables 重定向规则、再停止 AdGuardHome，因此即使 zip 损坏或安装中断，
 设备也不会断网；安装完成后需要重启设备才会重新启用过滤。
 
+保留的 `AdGuardHome.yaml` 若 `dns.bind_hosts` 缺少 `::1`，模块启动时会自动补上。
+
 > 本 fork 不提供“音量键选择是否保留配置”，也不会创建 `.bak` 备份。如需恢复默认配置，请在升级前手动删除上述两个文件。
 > 与上游的完整差异见 [本 fork 的差异](fork.md)。
 
@@ -39,7 +41,7 @@
 | 端口 | 用途 | 说明 |
 | --- | --- | --- |
 | `53` | 系统 DNS | 由 iptables 规则重定向到 AdGuardHome，仅在 `enable_iptables=true` 时生效 |
-| `5591` | AdGuardHome DNS 监听端口 | 定义于 `AdGuardHome.yaml` 的 `dns.port`，须与 `settings.conf` 的 `redir_port` 保持一致 |
+| `5591` | AdGuardHome DNS 监听端口 | 定义于 `AdGuardHome.yaml` 的 `dns.port`，须与 `settings.conf` 的 `redir_port` 保持一致；监听 `127.0.0.1` 与 `[::1]` |
 | `3000` | AdGuardHome 后台 | 定义于 `AdGuardHome.yaml` 的 `http.address` |
 
-其中 `5591` 与 `3000` 默认只监听 `127.0.0.1`，即仅本机可访问，不会暴露到局域网。
+`5591` 默认只监听本机回环 `127.0.0.1` 与 `[::1]`，`3000` 默认只监听 `127.0.0.1`，均不会暴露到局域网。

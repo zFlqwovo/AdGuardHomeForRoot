@@ -42,8 +42,7 @@ This fork removed upstream's "volume key: keep or discard config" prompt. On upg
 
 Keys added to `settings.conf` by a newer version are backfilled on the next start by
 [`scripts/base.sh`](../../src/scripts/base.sh); values you have set are **never** overwritten.
-
-> Exception: a missing `block_ipv6_dns` is backfilled as `false` (to avoid breaking IPv6-only networks); fresh installs still use `true`.
+The installer also migrates an old `adg_group=net_raw` setting to the dedicated GID `65000` automatically.
 
 The upgrade path is fail-open: the installer removes the iptables rules before stopping AdGuardHome.
 Even if the zip is broken, the disk is full, or the install is interrupted, the device will not lose DNS
@@ -60,17 +59,14 @@ To reset the configuration, delete the two files above before upgrading. This fo
 | `.github/workflows/update.yml` | automated release | checks FAK-DNS daily; on change (or manual dispatch) bumps `versionCode`, builds and releases |
 | `pack.sh` (upstream) | generic packaging | **does not download FAK-DNS**; the resulting module's AGH will not start. Prefer `build.sh` |
 | `.github/workflows/pack.yml` (upstream) | tag-based build | triggered by `[0-9]*`, but validates an 8-digit date and does not include FAK-DNS; not this fork's release path |
-| `pack.ps1` | Windows packaging | **the whole file is commented out and unusable**; on Windows use `bash build.sh` (WSL / Git Bash) |
 
 ## 4. Update channel
 
 - `updateJson` in `src/module.prop` and `version.json` go through the `https://gh.2719233.xyz/` proxy
   (to make `raw.githubusercontent.com` reachable). Change them to direct GitHub URLs if you prefer.
-- This fork publishes the arm64 zip only; armv7 builds are no longer provided.
+- This fork's automated release publishes the arm64 zip only; upstream `pack.sh` can still build an armv7 zip manually.
 
 ## 5. Known limitations
 
 - The default web UI credentials are still `root/root`; change them on the module web UI's "Password" tab after the first login.
-- `block_ipv6_dns=true` can break resolution on IPv6-only (or IPv6-first) networks; set it to `false` if you lose DNS
-  (this fork has not reworked the IPv6 design yet).
 - DNS for hotspot / car head-unit clients is not hijacked (the rules only cover local OUTPUT); point those clients at the phone manually.

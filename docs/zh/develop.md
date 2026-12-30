@@ -20,13 +20,13 @@
 │   ├── module.prop       # 模块信息
 │   └── META-INF/         # 安装器
 ├── docs/                 # 用户文档（index.md 为索引，zh/ 与 en/ 分别为中英文）
-├── cache/                # 打包缓存（已被 .gitignore 忽略）
-├── output/               # 打包产物（build.sh 生成）
+├── cache/                # build.sh 打包缓存（已被 .gitignore 忽略）
+├── output/               # build.sh 打包产物
+├── build/                # pack.sh 打包缓存与输出（已被 .gitignore 忽略）
 ├── build.sh              # 本 fork 的发布脚本（会额外下载 FAK-DNS.txt）
 ├── pack.sh               # 上游的通用打包脚本（不下载 FAK-DNS）
-├── pack.ps1              # 当前为注释状态，不可用
-├── version.json          # 版本与更新信息
-└── changelog.md          # 当前版本的更新说明（同时作为 Release 正文）
+├── version.json          # arm64 版本与更新信息
+└── version-armv7.json    # armv7 版本与更新信息（供 pack.sh 使用）
 ```
 
 ## 本地打包
@@ -46,10 +46,25 @@
 
 需要 `curl`、`tar`、`zip`。注意 `src/bin/data/FAK-DNS.txt` 是构建产物，不会提交到仓库。
 
-`pack.sh`（上游）也可以打包，但它**不会**下载 FAK-DNS.txt；产物里的 AGH 会因 `upstream_dns_file`
-缺失而启动失败。除非你手动把 FAK-DNS 放进 `src/bin/data/`，否则请用 `build.sh`。
+`pack.sh` 用于 Linux / macOS / CI：下载并缓存最新版 AdGuardHome，与 `src/` 一起打包成模块 ZIP。
 
-`pack.ps1` 目前整个文件被注释，不能使用；Windows 下请在 WSL / Git Bash 中运行 `bash build.sh`。
+需要 `curl` 或 `wget`、`tar`，以及 `zip`、`7z`/`7za`、`python3` 三者之一：
+
+```shell
+./pack.sh          # 打包 arm64 + armv7
+./pack.sh arm64    # 仅打包 arm64
+./pack.sh armv7    # 仅打包 armv7
+```
+
+运行脚本后会自动完成：
+
+1. 创建 `build` 目录（如果尚未存在）。
+2. 下载并缓存最新版本的 AdGuardHome（仅在 `build` 目录中未找到缓存时执行下载）。
+3. 将 AdGuardHome 与 `src/` 的内容打包成 ZIP（输出至 `build/AdGuardHomeForRoot_<arch>.zip`）。
+
+产物 ZIP 的结构与 `src/` 一致，AdGuardHome 二进制位于 `bin/AdGuardHome`。脚本具有缓存机制：如果 `build` 目录中已存在 AdGuardHome 的缓存版本，则不会重复下载，从而节省时间和带宽。
+
+`pack.sh` **不会**下载 FAK-DNS.txt；产物里的 AGH 会因 `upstream_dns_file` 缺失而启动失败。除非你手动把 FAK-DNS 放进 `src/bin/data/`，否则请用 `build.sh`。
 
 > 维护提示：在 `settings.conf` 中新增键时，请同时在 `scripts/base.sh` 的 `setting_default` 列表里加一行，
 > 这样老用户升级后会自动补上默认值。
@@ -61,16 +76,21 @@
 1. 每天 23:00 UTC（北京时间 07:00）检查 FAK-DNS 的 SHA256 是否变化；
 2. 有变化（或手动 `workflow_dispatch`）时：`versionCode + 1`、`version=YYYYMMDD`；
 3. 调用 `build.sh` 构建，提交 `.upstream_hash` / `module.prop` / `version.json`；
-4. 创建形如 `20261023_v146` 的 Release，附两个 zip 与 `checksums.txt`。
+4. 创建形如 `20261023_v146` 的 Release，附 arm64 zip 与 `checksums.txt`。
 
-`pack.yml`（上游）只在手动推送 `[0-9]*` tag 时运行，且校验 tag 必须是 8 位日期、调用 `pack.sh`（不带 FAK-DNS）；
-它不是本 fork 的发布路径。
+推送形如 `YYYYMMDD` 的 tag 会触发上游的 [`pack.yml`](../../.github/workflows/pack.yml)，该 workflow 只负责发版：
 
-手动发版时请同步更新：
+1. 校验 tag 必须为 8 位日期（`YYYYMMDD`）
+2. 调用 `pack.sh all` 打包两个架构
+3. 创建 GitHub Release，附件为 `build/` 下的两个 ZIP
 
-- `version.json`：`versionCode` 递增，`version` 使用 `YYYYMMDD`
-- `src/module.prop`：`version` 与 `versionCode`
-- `changelog.md`：仅保留**当前版本**的变更，中英各一段
+workflow 也可手动触发，此时只验证打包、不产出可下载文件。Actions 页面不上传构建产物，可安装的模块包只从 Releases 获取，本地自测请用 `pack.sh`。`pack.yml` 不是本 fork 的发布路径。
+
+发版前请同步更新以下文件：
+
+- `version.json`：arm64 更新源，`versionCode` 递增，`version` 使用 `YYYYMMDD`
+- `version-armv7.json`：armv7 更新源，版本字段与 `version.json` 保持一致
+- `src/module.prop`：`version` 与 `versionCode`；`pack.sh` 打包 armv7 时会自动把 `updateJson` 指向 `version-armv7.json`
 
 ## 提交规范
 

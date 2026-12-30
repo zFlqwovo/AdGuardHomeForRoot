@@ -20,13 +20,13 @@ For developers. Regular users should start at the [documentation index](../index
 │   ├── module.prop       # module metadata
 │   └── META-INF/         # installer
 ├── docs/                 # user documentation (index.md is the entry, zh/ and en/ hold each language)
-├── cache/                # packaging cache (git-ignored)
+├── cache/                # packaging cache for build.sh (git-ignored)
 ├── output/               # packaging output (created by build.sh)
+├── build/                # packaging cache and output for pack.sh (git-ignored)
 ├── build.sh              # this fork's release script (also downloads FAK-DNS.txt)
 ├── pack.sh               # upstream's generic packaging script (does not download FAK-DNS)
-├── pack.ps1              # currently commented out and unusable
-├── version.json          # version and update information
-└── changelog.md          # current release notes (also used as the Release body)
+├── version.json          # arm64 version and update information
+└── version-armv7.json    # armv7 version and update information (used by pack.sh)
 ```
 
 ## Local packaging
@@ -46,11 +46,25 @@ It:
 
 Requires `curl`, `tar` and `zip`. Note that `src/bin/data/FAK-DNS.txt` is a build artifact and is not committed.
 
-`pack.sh` (upstream) can also pack the module, but it does **not** download FAK-DNS.txt; the resulting module's
-AGH will fail to start because `upstream_dns_file` is missing. Unless you put FAK-DNS into `src/bin/data/`
-yourself, use `build.sh`.
+`pack.sh` (upstream) is used on Linux / macOS / CI: it downloads and caches the latest AdGuardHome, then packs it together with `src/` into a module ZIP.
 
-`pack.ps1` is fully commented out and cannot be used; on Windows run `bash build.sh` in WSL / Git Bash.
+Requires `curl` or `wget`, `tar`, and one of `zip`, `7z`/`7za`, `python3`:
+
+```shell
+./pack.sh          # pack arm64 + armv7
+./pack.sh arm64    # pack arm64 only
+./pack.sh armv7    # pack armv7 only
+```
+
+The script then automatically:
+
+1. Creates the `build` directory if needed.
+2. Downloads and caches the latest AdGuardHome (skipped when `build` already has it).
+3. Packs AdGuardHome and the contents of `src/` into a ZIP (`build/AdGuardHomeForRoot_<arch>.zip`).
+
+The resulting ZIP mirrors the layout of `src/`, with the AdGuardHome binary at `bin/AdGuardHome`. Because AdGuardHome is kept in `build`, repeated runs do not download it again.
+
+`pack.sh` does **not** download FAK-DNS.txt; the resulting module's AGH will fail to start because `upstream_dns_file` is missing. Unless you put FAK-DNS into `src/bin/data/` yourself, use `build.sh`.
 
 > Maintenance note: when adding a key to `settings.conf`, add a matching line to the `setting_default`
 > list in `scripts/base.sh` so existing installs get the new default automatically.
@@ -62,16 +76,21 @@ This fork's automated release is [`update.yml`](../../.github/workflows/update.y
 1. every day at 23:00 UTC (07:00 Beijing time) it compares the SHA256 of FAK-DNS;
 2. on change (or manual `workflow_dispatch`): `versionCode + 1`, `version=YYYYMMDD`;
 3. calls `build.sh`, then commits `.upstream_hash` / `module.prop` / `version.json`;
-4. creates a Release such as `20261023_v146` with both zips and `checksums.txt`.
+4. creates a Release such as `20261023_v146` with the arm64 zip and `checksums.txt`.
 
-`pack.yml` (upstream) only runs when a `[0-9]*` tag is pushed manually; it requires an 8-digit date tag and calls
-`pack.sh` (without FAK-DNS). It is not this fork's release path.
+Pushing a tag in the form `YYYYMMDD` triggers upstream's [`pack.yml`](../../.github/workflows/pack.yml), which only publishes releases:
 
-When releasing manually, update:
+1. Validates that the tag is an 8-digit date (`YYYYMMDD`)
+2. Runs `pack.sh all` to build both architectures
+3. Creates a GitHub Release with the two ZIPs in `build/`
 
-- `version.json`: increment `versionCode`, set `version` to `YYYYMMDD`
-- `src/module.prop`: `version` and `versionCode`
-- `changelog.md`: keep only the **current release** changes, one Chinese and one English entry
+The workflow can also be run manually, in which case it only verifies packaging and produces nothing downloadable. No build artifacts are uploaded to Actions: installable module ZIPs come only from Releases, use `pack.sh` for local builds. `pack.yml` is not this fork's release path.
+
+Before releasing, update:
+
+- `version.json`: arm64 update source; increment `versionCode`, set `version` to `YYYYMMDD`
+- `version-armv7.json`: armv7 update source; keep its version fields in sync with `version.json`
+- `src/module.prop`: `version` and `versionCode`; `pack.sh` points armv7 `updateJson` at `version-armv7.json` automatically
 
 ## Commit style
 

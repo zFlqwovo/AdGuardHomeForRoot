@@ -32,3 +32,13 @@ dns:
 
 - DNS queries already point at AdGuardHome but ads are still not blocked: see the [FAQ](faq.md)
 - Some sites are unreachable after enabling FlClash: see the [FAQ](faq.md)
+
+## Hotspot / USB / Bluetooth tethering
+
+Hotspot clients use the phone as their DNS server by default: the system `dnsmasq` runs as `dns_tether` (UID `1052`) and forwards queries upstream. The module's iptables / ip6tables rules also intercept those upstream queries, so tether traffic is filtered by AdGuardHome by default.
+
+IPv6 is handled automatically:
+
+- when the system supports IPv6 NAT and AdGuardHome listens on `[::1]:<redir_port>`, IPv6 DNS is redirected to AdGuardHome like IPv4, so hotspot IPv6 queries are filtered too;
+- otherwise IPv6 DNS is blocked while the hotspot `dnsmasq` (UID `1052`) IPv6 DNS is automatically allowed, avoiding "connected to the hotspot but no internet";
+- if hotspot resolution still fails, put `1052` in **Bypass UIDs** in the module web UI -> basic settings to bypass filtering for both IPv4 and IPv6 (hotspot clients are then unfiltered).
